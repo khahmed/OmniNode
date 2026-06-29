@@ -68,6 +68,18 @@ func LoadConfig(path string) (*HarnessConfig, error) {
 	if cfg.NodeID == "" {
 		return nil, fmt.Errorf("config: node_id is required")
 	}
+	if cfg.ListenAddress == "" {
+		return nil, fmt.Errorf("config: listen_address is required")
+	}
+	if cfg.Pool == "" {
+		return nil, fmt.Errorf("config: pool is required")
+	}
+	if cfg.WorkspaceRoot == "" {
+		return nil, fmt.Errorf("config: workspace_root is required")
+	}
+	if cfg.KnowledgeDB == "" {
+		return nil, fmt.Errorf("config: knowledge_db is required")
+	}
 
 	return cfg, nil
 }

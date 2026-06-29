@@ -58,5 +58,23 @@ func LoadQMConfig(path string) (*QMConfig, error) {
 		return nil, fmt.Errorf("config: qm.listen is required")
 	}
 
+	// Validate unique node IDs.
+	seen := make(map[string]bool)
+	for i, n := range cfg.Nodes {
+		if n.ID == "" {
+			return nil, fmt.Errorf("config: nodes[%d].id is required", i)
+		}
+		if n.Address == "" {
+			return nil, fmt.Errorf("config: nodes[%d].address is required", i)
+		}
+		if n.Pool == "" {
+			return nil, fmt.Errorf("config: nodes[%d].pool is required", i)
+		}
+		if seen[n.ID] {
+			return nil, fmt.Errorf("config: duplicate node id %q", n.ID)
+		}
+		seen[n.ID] = true
+	}
+
 	return cfg, nil
 }
