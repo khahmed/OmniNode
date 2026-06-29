@@ -1,0 +1,30 @@
+node_id: "node-a"
+listen_address: ":9001"
+qm_address: "localhost:9000"
+pool: "go-grpc-optimized"
+workspace_root: "/tmp/omninode-workspace-a"
+knowledge_db: "/tmp/omninode-kb-a.db"
+runbooks_dir: "runbooks"
+policy_dir: "runbooks/policy"
+
+pool_configs:
+  go-grpc-optimized:
+    sysctl:
+      - key: "net.core.somaxconn"
+        value: "8192"
+      - key: "net.ipv4.tcp_tw_reuse"
+        value: "1"
+    cgroup:
+      cpu_millicores: 2000
+      memory_bytes: 536870912
+    ebpf_program: "eBPF/xdp_sk_bypass.o"
+
+  database-optimized:
+    sysctl:
+      - key: "vm.dirty_ratio"
+        value: "40"
+      - key: "vm.dirty_background_ratio"
+        value: "10"
+    cgroup:
+      cpu_millicores: 4000
+      memory_bytes: 2147483648

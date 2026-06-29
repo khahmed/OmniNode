@@ -1,0 +1,13 @@
+runbooks:
+  - id: go-grpc-xdp-opt
+    title: "Go gRPC XDP Bypass"
+    description: "XDP socket bypass for low-latency gRPC"
+    labels:
+      runtime: go-grpc
+    ebpf_src: "go-grpc-xdp-opt/xdp_sk_bypass.c"
+    sysctl:
+      - key: "net.core.somaxconn"
+        value: "8192"
+    cgroup:
+      cpu_millicores: 2000
+      memory_bytes: 536870912

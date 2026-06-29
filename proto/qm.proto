@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package omninode.qm;
+
+option go_package = "github.com/khalid/omninode/proto/qmpb";
+
+import "types.proto";
+
+// QueueManager service handles workload submission and CVRP routing.
+service QueueManager {
+  // SubmitWorkload accepts a workload for placement.
+  rpc SubmitWorkload(SubmitWorkloadRequest) returns (PlacementResult);
+
+  // RouteExchange is a bidirectional stream for capability advertisement
+  // between peer Queue Managers (BGP-inspired CVRP protocol).
+  rpc RouteExchange(stream RouteAnnouncement) returns (stream RouteUpdate);
+}
+
+// SubmitWorkloadRequest wraps a workload for submission.
+message SubmitWorkloadRequest {
+  omninode.types.Workload workload = 1;
+}
+
+// PlacementResult reports where a workload was placed.
+message PlacementResult {
+  string target_node_id = 1;
+  string pool_name = 2;
+  omninode.types.BenchmarkResult baseline = 3;
+  string workload_id = 4;
+  bool accepted = 5;
+  string reject_reason = 6;  // populated when accepted == false
+}
+
+// RouteAnnouncement is sent by a QM to advertise its reachable capabilities.
+message RouteAnnouncement {
+  string qm_id = 1;
+  omninode.types.CapabilityVector capability = 2;
+  int32 hops = 3;                           // path length (loop prevention)
+}
+
+// RouteUpdate is sent in response to a RouteAnnouncement.
+message RouteUpdate {
+  string from_qm_id = 1;
+  bool acknowledged = 2;
+  repeated string known_nodes = 3;          // nodes the peer already knows about
+}

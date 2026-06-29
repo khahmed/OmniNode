@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package omninode.types;
+
+option go_package = "github.com/khalid/omninode/proto/typespb";
+
+// Workload represents a unit of work submitted to the OmniNode cluster.
+message Workload {
+  string id = 1;
+  string image_ref = 2;                     // OCI image reference
+  map<string, string> labels = 3;           // e.g. runtime: go-grpc
+  int32 cpu_millicores = 4;
+  int64 memory_bytes = 5;
+}
+
+// CapabilityVector describes a node's available capabilities for routing.
+message CapabilityVector {
+  string node_id = 1;
+  repeated string pool_names = 2;           // e.g. ["go-grpc-optimized"]
+  int64 updated_at_unix = 3;                // timestamp of last update
+}
+
+// BenchmarkResult captures workload performance measurements.
+message BenchmarkResult {
+  double p50_latency_ms = 1;
+  double p99_latency_ms = 2;
+  double throughput_rps = 3;
+  int32 sample_count = 4;
+}

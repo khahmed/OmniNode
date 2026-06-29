@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package omninode.harness;
+
+option go_package = "github.com/khalid/omninode/proto/harnesspb";
+
+import "types.proto";
+
+// NodeHarness service runs on each worker node and manages workload execution.
+service NodeHarness {
+  // AssignWorkload assigns a workload to this node for execution.
+  rpc AssignWorkload(AssignWorkloadRequest) returns (AssignmentAck);
+
+  // NodeStatus returns the current state of this node.
+  rpc NodeStatus(NodeStatusRequest) returns (NodeState);
+}
+
+// AssignWorkloadRequest is sent by a QM to assign a workload to a node.
+message AssignWorkloadRequest {
+  omninode.types.Workload workload = 1;
+  string from_qm_id = 2;
+}
+
+// AssignmentAck is the node's response to a workload assignment.
+message AssignmentAck {
+  bool accepted = 1;
+  string harness_session_id = 2;
+  string reject_reason = 3;
+}
+
+// NodeStatusRequest is a query for node state.
+message NodeStatusRequest {
+  string node_id = 1;
+}
+
+// NodeState reports the current state of a node.
+message NodeState {
+  string node_id = 1;
+  string current_pool = 2;
+  bool pool_ready = 3;
+  int32 running_workloads = 4;
+  bool healthy = 5;
+}

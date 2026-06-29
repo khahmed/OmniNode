@@ -1,0 +1,14 @@
+# OmniNode demo topology — 1 QM + 2 worker nodes
+qm:
+  id: "rack-1-qm"
+  listen: ":9000"
+  peers: []  # single QM for demo; add peer addresses for multi-QM
+
+nodes:
+  - id: "node-a"
+    address: "127.0.0.1:9001"
+    pool: "go-grpc-optimized"
+
+  - id: "node-b"
+    address: "127.0.0.1:9002"
+    pool: "database-optimized"

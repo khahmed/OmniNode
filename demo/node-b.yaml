@@ -1,0 +1,19 @@
+node_id: "node-b"
+listen_address: ":9002"
+qm_address: "localhost:9000"
+pool: "database-optimized"
+workspace_root: "/tmp/omninode-workspace-b"
+knowledge_db: "/tmp/omninode-kb-b.db"
+runbooks_dir: "runbooks"
+policy_dir: "runbooks/policy"
+
+pool_configs:
+  database-optimized:
+    sysctl:
+      - key: "vm.dirty_ratio"
+        value: "40"
+      - key: "vm.dirty_background_ratio"
+        value: "10"
+    cgroup:
+      cpu_millicores: 4000
+      memory_bytes: 2147483648

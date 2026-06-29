@@ -1,0 +1,6 @@
+/bin/
+eBPF/*.o
+vendor/
+.idea/
+.vscode/
+*.test
