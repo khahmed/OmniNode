@@ -53,11 +53,12 @@ func printUsage() {
 	fmt.Print(`OmniNode CLI — omnictl
 
 Usage:
-  omnictl submit <image-ref> [flags]
+  omnictl submit [flags] <image-ref>
     --label key=val     workload labels (repeatable)
     --cpu N             CPU millicores (default 1000)
     --memory N          memory bytes (default 268435456)
     --qm-addr host:port QM gRPC address (default "localhost:9000")
+    Flags must be placed before the image-ref argument.
 
   omnictl nodes [flags]
     --qm-addr host:port QM gRPC address (default "localhost:9000")

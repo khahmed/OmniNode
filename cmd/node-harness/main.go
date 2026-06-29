@@ -348,7 +348,7 @@ func (s *NodeHarnessServer) runWorkload(ctx context.Context, wl *workload.Worklo
 	log.Printf("[run] running workload %s", wl.Id)
 
 	// Pull (or create stub) root filesystem.
-	rootFS := fmt.Sprintf("/var/omninode/rootfs/%s", wl.Id)
+	rootFS := fmt.Sprintf("/tmp/omninode/rootfs/%s", wl.Id)
 	if err := oci.Pull(ctx, wl.ImageRef, rootFS); err != nil {
 		log.Printf("[run] pull warning: %v — using stub", err)
 	}

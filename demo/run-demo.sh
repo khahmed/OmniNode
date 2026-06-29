@@ -20,8 +20,7 @@ cleanup() {
     [ -n "$QM_PID" ] && kill "$QM_PID" 2>/dev/null && echo "  stopped Queue Manager"
     [ -n "$NODE_A_PID" ] && kill "$NODE_A_PID" 2>/dev/null && echo "  stopped node-a"
     [ -n "$NODE_B_PID" ] && kill "$NODE_B_PID" 2>/dev/null && echo "  stopped node-b"
-    rm -f /tmp/omninode-kb-*.db
-    rm -rf /tmp/omninode-workspace-*
+    rm -rf /tmp/omninode/
     echo "  cleaned up temp files"
     wait 2>/dev/null || true
 }
@@ -73,21 +72,23 @@ echo ""
 echo "═══════════════════════════════════════════════════════════"
 echo "  Submitting Go gRPC workload..."
 echo "═══════════════════════════════════════════════════════════"
-"$BIN_DIR/omnictl" submit go-grpc-echo:latest \
+"$BIN_DIR/omnictl" submit \
     --label runtime=go-grpc \
     --qm-addr localhost:9000 \
-    --cpu 1000 --memory 268435456 || true
+    --cpu 1000 --memory 268435456 \
+    go-grpc-echo:latest || true
 echo ""
 
 # Step 6: Submit a database workload
 echo "═══════════════════════════════════════════════════════════"
 echo "  Submitting database workload..."
 echo "═══════════════════════════════════════════════════════════"
-"$BIN_DIR/omnictl" submit pg-bench:latest \
+"$BIN_DIR/omnictl" submit \
     --label runtime=postgres \
     --label type=database \
     --qm-addr localhost:9000 \
-    --cpu 2000 --memory 536870912 || true
+    --cpu 2000 --memory 536870912 \
+    pg-bench:latest || true
 echo ""
 
 # Step 7: Show node status
