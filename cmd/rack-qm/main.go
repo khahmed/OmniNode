@@ -30,7 +30,7 @@ type QMServer struct {
 	cfg    *QMConfig
 	rt     *routing.RouteTable
 	mu     sync.Mutex
-	peers  map[string]*peerConn // connected peer QMs
+	peers  map[string]*peerConn
 }
 
 type peerConn struct {
@@ -54,9 +54,8 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 
-	log.Printf("OmniNode Queue Manager starting — id=%s listen=%s", cfg.QM.ID, cfg.QM.Listen)
+	log.Printf("OmniNode Queue Manager starting - id=%s listen=%s", cfg.QM.ID, cfg.QM.Listen)
 
-	// Initialize route table and register local nodes.
 	rt := routing.NewRouteTable()
 	for _, n := range cfg.Nodes {
 		rt.RegisterNode(n.ID, n.Address, n.Pool)
@@ -69,7 +68,6 @@ func main() {
 		peers: make(map[string]*peerConn),
 	}
 
-	// Start gRPC server.
 	lis, err := net.Listen("tcp", cfg.QM.Listen)
 	if err != nil {
 		log.Fatalf("listen %s: %v", cfg.QM.Listen, err)
@@ -79,12 +77,10 @@ func main() {
 	qmpb.RegisterQueueManagerServer(grpcSrv, server)
 	reflection.Register(grpcSrv)
 
-	// Connect to peer QMs.
 	for _, peerAddr := range cfg.QM.Peers {
 		go server.connectToPeer(peerAddr)
 	}
 
-	// Start stale peer cleanup.
 	go server.stalePeerCleanup()
 
 	go func() {
@@ -94,11 +90,10 @@ func main() {
 		}
 	}()
 
-	// Wait for shutdown.
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-sigCh
-	log.Printf("received signal %v — shutting down", sig)
+	log.Printf("received signal %v - shutting down", sig)
 	grpcSrv.GracefulStop()
 }
 
@@ -123,7 +118,6 @@ func (s *QMServer) SubmitWorkload(ctx context.Context, req *qmpb.SubmitWorkloadR
 		}, nil
 	}
 
-	// Select best-fit node.
 	nodeID, addr, err := s.rt.SelectNode(wl.Labels)
 	if err != nil {
 		log.Printf("[route] no node available for %s: %v", wl.Id, err)
@@ -134,28 +128,31 @@ func (s *QMServer) SubmitWorkload(ctx context.Context, req *qmpb.SubmitWorkloadR
 		}, nil
 	}
 
-	// Try to assign the workload to the selected node.
-	pool := s.rt.NodePool(nodeID)
-	log.Printf("[route] selected node=%s pool=%s for workload=%s", nodeID, pool, wl.Id)
+	// Track which node actually accepted.
+	assignedNode := nodeID
+	assignedPool := s.rt.NodePool(nodeID)
+	log.Printf("[route] selected node=%s pool=%s for workload=%s", assignedNode, assignedPool, wl.Id)
 
-	assigned, err := s.assignToNode(ctx, nodeID, addr, w)
+	assigned, err := s.assignToNode(ctx, assignedNode, addr, w)
 	if err != nil {
-		log.Printf("[route] assignment to %s failed: %v — trying fallback", nodeID, err)
-		s.rt.MarkUnavailable(nodeID)
+		log.Printf("[route] assignment to %s failed: %v - trying fallback", assignedNode, err)
+		s.rt.MarkUnavailable(assignedNode)
 
-		// Try fallback to any other available node.
 		fallbackID, fallbackAddr, fbErr := s.rt.SelectNode(wl.Labels)
-		if fbErr == nil && fallbackID != nodeID {
+		if fbErr == nil && fallbackID != assignedNode {
 			log.Printf("[route] fallback to node=%s", fallbackID)
 			assigned, err = s.assignToNode(ctx, fallbackID, fallbackAddr, w)
 			if err != nil {
 				log.Printf("[route] fallback also failed: %v", err)
 				return &qmpb.PlacementResult{
 					Accepted:    false,
-					RejectReason: fmt.Sprintf("assignment failed: %v", err),
+					RejectReason: fmt.Sprintf("fallback assignment failed: %v", err),
 					WorkloadId:  wl.Id,
 				}, nil
 			}
+			assignedNode = fallbackID
+			assignedPool = s.rt.NodePool(fallbackID)
+			s.rt.MarkAvailable(nodeID)
 		} else {
 			return &qmpb.PlacementResult{
 				Accepted:    false,
@@ -165,10 +162,10 @@ func (s *QMServer) SubmitWorkload(ctx context.Context, req *qmpb.SubmitWorkloadR
 		}
 	}
 
-	log.Printf("[route] workload %s placed on node=%s pool=%s", wl.Id, nodeID, pool)
+	log.Printf("[route] workload %s placed on node=%s pool=%s", wl.Id, assignedNode, assignedPool)
 	return &qmpb.PlacementResult{
-		TargetNodeId: nodeID,
-		PoolName:     pool,
+		TargetNodeId: assignedNode,
+		PoolName:     assignedPool,
 		WorkloadId:   wl.Id,
 		Accepted:     assigned,
 	}, nil
@@ -176,7 +173,6 @@ func (s *QMServer) SubmitWorkload(ctx context.Context, req *qmpb.SubmitWorkloadR
 
 // RouteExchange handles bidirectional capability streaming with peer QMs.
 func (s *QMServer) RouteExchange(stream qmpb.QueueManager_RouteExchangeServer) error {
-	// Receive announcements from the peer.
 	for {
 		ann, err := stream.Recv()
 		if err == io.EOF {
@@ -195,7 +191,6 @@ func (s *QMServer) RouteExchange(stream qmpb.QueueManager_RouteExchangeServer) e
 		log.Printf("[route-exchange] received from %s (hops=%d pools=%v)",
 			ann.QmId, ann.Hops, ann.Capability.PoolNames)
 
-		// Acknowledge.
 		if err := stream.Send(&qmpb.RouteUpdate{
 			FromQmId:  s.cfg.QM.ID,
 			Acknowledged: true,
@@ -236,7 +231,6 @@ func (s *QMServer) connectToPeer(peerAddr string) {
 
 	log.Printf("[peer] connected to %s", peerAddr)
 
-	// Send periodic capability announcements.
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
