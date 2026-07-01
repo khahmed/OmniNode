@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
@@ -16,6 +18,7 @@ var defaultNamespaces = []specs.LinuxNamespace{
 	{Type: specs.MountNamespace},
 	{Type: specs.UTSNamespace},
 	{Type: specs.IPCNamespace},
+	{Type: specs.UserNamespace}, // required for rootless runc
 }
 
 // CreateBundle generates an OCI bundle directory with config.json
@@ -99,9 +102,20 @@ func generateSpec(rootFS string, cfg BundleConfig) specs.Spec {
 		capabilities.Inheritable = append(capabilities.Inheritable, "CAP_BPF", "CAP_NET_ADMIN")
 	}
 
-	// Ensure SO_RCVBUFFORCE / SO_SNDBUFFORCE for benchmark traffic.
-	// CAP_NET_ADMIN also covers these.
-	// We keep a minimal base set and add the ones needed.
+	// Rootless UID/GID mapping: map the current user to root inside the container.
+	var uidMappings, gidMappings []specs.LinuxIDMapping
+	if current, err := user.Current(); err == nil {
+		if uid, err := strconv.Atoi(current.Uid); err == nil {
+			uidMappings = []specs.LinuxIDMapping{
+				{ContainerID: 0, HostID: uint32(uid), Size: 1},
+			}
+		}
+		if gid, err := strconv.Atoi(current.Gid); err == nil {
+			gidMappings = []specs.LinuxIDMapping{
+				{ContainerID: 0, HostID: uint32(gid), Size: 1},
+			}
+		}
+	}
 
 	return specs.Spec{
 		Version: specs.Version,
@@ -131,6 +145,8 @@ func generateSpec(rootFS string, cfg BundleConfig) specs.Spec {
 		Linux: &specs.Linux{
 			Resources:       resources,
 			Namespaces:      defaultNamespaces,
+			UIDMappings:     uidMappings,
+			GIDMappings:     gidMappings,
 			MaskedPaths:     []string{"/proc/kcore", "/proc/latency_stats", "/proc/timer_list", "/proc/timer_stats", "/proc/sched_debug", "/sys/firmware"},
 			ReadonlyPaths:   []string{"/proc/asound", "/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"},
 			CgroupsPath:     filepath.Join("/omninode", filepath.Base(rootFS)),

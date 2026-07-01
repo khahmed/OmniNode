@@ -89,8 +89,18 @@ func TestCreateBundle(t *testing.T) {
 
 	// Verify namespace config.
 	nsCount := len(parsed.Linux.Namespaces)
-	if nsCount != 5 {
-		t.Errorf("got %d namespaces, want 5", nsCount)
+	if nsCount != 6 {
+		t.Errorf("got %d namespaces, want 6", nsCount)
+	}
+	hasUserNS := false
+	for _, ns := range parsed.Linux.Namespaces {
+		if ns.Type == specs.UserNamespace {
+			hasUserNS = true
+			break
+		}
+	}
+	if !hasUserNS {
+		t.Error("expected UserNamespace in namespace list")
 	}
 
 	nsTypes := make(map[specs.LinuxNamespaceType]bool)
@@ -103,6 +113,7 @@ func TestCreateBundle(t *testing.T) {
 		specs.MountNamespace,
 		specs.UTSNamespace,
 		specs.IPCNamespace,
+		specs.UserNamespace,
 	} {
 		if !nsTypes[nsType] {
 			t.Errorf("missing namespace %s", nsType)
