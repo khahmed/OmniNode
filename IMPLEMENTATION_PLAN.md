@@ -1,6 +1,7 @@
 # Implementation Plan: OmniNode
 
 > Produced from iterative design review (2026-06-28).
+> All phases A–F implemented as of 2026-07-01.
 > See `Project_OmniNode-PRD.md` for the full product vision.
 
 ## Build Order & Dependencies

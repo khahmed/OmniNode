@@ -4,59 +4,93 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-OmniNode is a decentralized, autonomous infrastructure and workload management platform. It replaces centralized schedulers and node-level management agents with an **autonomous routing fabric** for workload placement and a **localized SLM control loop** for dynamic host configuration.
+OmniNode is a decentralized, autonomous infrastructure and workload management platform. It replaces centralized schedulers with an **autonomous routing fabric** (CVRP) for workload placement and a **specialized control loop** for dynamic host configuration.
 
-The platform has two phases:
-1. **Workload Routing & Placement** — A decentralized network of dynamically elected Queue Managers routes workloads to optimal node pools using a BGP-inspired capability-aware routing protocol (CVRP).
-2. **Dynamic Host Evolution & Optimization** — Local node harnesses ingest workloads, query a GitOps-curated Knowledge Base, and dynamically mutate kernel/storage/networking layers (via eBPF, cgroups, etc.) to optimize execution.
+The platform operates in two phases:
+1. **Workload Routing & Placement** — Queue Managers (QMs) route workloads to optimal node pools using a capability-aware protocol.
+2. **Dynamic Host Optimization** — Node harnesses retrieve tuning runbooks from a Knowledge Base, verify via OPA, compile eBPF in a Git workspace, canary-test, and apply with atomic rollback.
 
-## Architecture (6 Modules)
+## Current Implementation
 
-### 1. System Abstraction Layer (SAL)
-Exposes typed gRPC/Local Unix Socket APIs for system primitives (Workload, Network, Storage). The agent does not run raw bash commands directly on the host — all mutations go through this layer.
+The project has completed Phases A–F. All code is in Go.
 
-### 2. Code Generation & Evolution Workspace
-An isolated scratchpad directory where the agent generates, tests, and version-controls its own system management modules (Go or Python) in a local Git repository.
+### Binaries
 
-### 3. Verification & Guardrail Engine
-A deterministic gatekeeper using Static Analysis, Open Policy Agent (OPA) validation, and Canary Execution to inspect proposed actions before altering host state.
+- **`cmd/rack-qm/`** — Queue Manager gRPC server. Handles `SubmitWorkload` (label-matching → pool selection → node assignment → failover) and `RouteExchange` (bidirectional CVRP streaming with heartbeats).
+- **`cmd/node-harness/`** — Node agent. Applies warm pool config (sysctl + cgroups), runs the optimization pipeline (KB query → OPA gate → workspace compile → canary verify → apply → benchmark), and manages runc container lifecycle.
+- **`cmd/omnictl/`** — CLI for submitting workloads and checking nodes.
 
-### 4. Hierarchical Topology & Consensus Engine
-A localized peer-to-peer coordination mesh (Raft-based) that dynamically elects a **Rack Leader** among homogeneous nodes, consolidating code evolution and minimizing redundancy.
+### Core Packages
 
-### 5. Decentralized Queue Management & Routing Fabric
-Replaces centralized scheduling with a hierarchical topology of dynamically elected **Queue Managers (QMs)** at Regional → Datacenter → Room → Rack boundaries.
-- **CVRP (Capability Vector Routing Protocol):** BGP-inspired; QMs advertise path vectors and aggregate capabilities.
-- **Workload Path Selection:** Workloads route downward through the hierarchy to a target rack's QM.
+| Package | File | Purpose |
+|---|---|---|
+| `pkg/routing/` | `routing.go` | CVRP route table: `SelectNode` by label matching, `Update` peer announcements, loop prevention (max 16 hops), availability tracking |
+| `pkg/workload/` | `workload.go` | Workload struct with `Validate()` and `PoolMatch()` for label-based pool selection |
+| `pkg/capability/` | `capability.go` | CapabilityVector `Matches()` — routing-side complement of PoolMatch |
+| `pkg/sysctl/` | `sysctl.go` | Apply/snapshot/restore kernel params via `/proc/sys` (testable with temp dirs) |
+| `pkg/cgroup/` | `cgroup.go` | Apply/reset cgroup v2 CPU and memory limits |
+| `pkg/ebpf/` | `ebpf.go` | `Compile()` via clang, `LoadXDP()` via cilium/ebpf |
+| `pkg/knowledge/` | `knowledge.go` | SQLite-backed runbook store: `Bootstrap` from YAML manifest, `Query` by label match, `MarkCompromised` for rollback tracking |
+| `pkg/workspace/` | `workspace.go` | Git-tracked scratchpad: `Init`, `CopyRunbookAssets`, `CompileEBPF`, `Commit`, `Log` |
+| `pkg/policy/` | `policy.go` | OPA/rego evaluation: loads `.rego` files, evaluates allow/deny rules, fail-closed |
+| `pkg/oci/` | `bundle.go`, `runtime.go`, `pull.go` | OCI bundle generation with cgroup limits + BPF caps, runc lifecycle (create/start/stop/delete/state) |
+| `pkg/canary/` | `canary.go` | Isolated verification stub — validates parameters, logs verification steps |
+| `pkg/benchmark/` | `benchmark.go` | gRPC health-check benchmark, measures p50/p99 latency and throughput |
+| `pkg/harness/` | `rollback.go` | Atomic rollback: snapshot sysctl + cgroup, register cleanup hooks, rollback in reverse order |
+| `pkg/connect/` | `retry.go` | gRPC dial with exponential backoff (500ms/1s/2s) |
 
-### 6. GitOps-Driven Autonomic Knowledge Base (AKE)
-A hierarchical, decentralized Vector Knowledge Base (Distributed RAG) across L1 (Local), L2 (Rack), L3 (Datacenter) tiers. Humans manage it via GitOps — markdown runbooks and declarative configs are converted to vector embeddings and distributed to node caches. Novel fixes from Dev agents go through PR review before propagating.
+### Proto Contracts (`proto/`)
 
-### Cross-Cutting: Environment & Promotion Gateway
-The harness behaves differently based on environment profile:
-- **Development** — High autonomy, full live patching, weekly operational digest.
-- **Staging** — Medium autonomy, pre-validated fixes only, GitOps draft PRs.
-- **Production** — Low/passive autonomy, read-only tuning, strict GitOps pipeline requiring human approval.
+- **`types.proto`** — Workload, CapabilityVector, BenchmarkResult
+- **`qm.proto`** — QueueManager service: SubmitWorkload (unary), RouteExchange (bidirectional stream)
+- **`harness.proto`** — NodeHarness service: AssignWorkload, NodeStatus
 
-### Cross-Cutting: Warm Node-Pool Allocator
-Maintains pre-configured server pools (e.g., "Go-Backend Optimized", "Distributed Database Optimized") to eliminate warm-up latency. Rack Leaders analyze historical trends and pre-groom idle nodes.
+### Integration Tests
 
-## Non-Functional Constraints
+`cmd/rack-qm/main_test.go` — 6 tests that start in-process QM + mock harness servers, submit workloads, and verify correct routing decisions including failover.
 
-- **Route convergence** across 10,000 nodes must occur in under 3 seconds.
-- **Safe-state rollback:** If a Knowledge Base entry triggers a kernel panic or network loss, the node must atomically roll back to baseline and mark the entry as compromised.
-- **Resource budget** for the agent/SLM: ≤5% CPU and ≤2GB RAM.
-- **Deterministic escrow:** Production agents must not invent new code when no matching runbook exists — they enter passive telemetry-gathering mode and alert.
+## Build & Test
 
-## Current State
+```bash
+make proto       # generate Go code from protos
+make ebpf        # compile eBPF C sources (requires clang)
+make bin         # build all 3 binaries
+make test        # run all package tests
+make vet         # static analysis
+make all         # proto → vet → test → bin
+make clean       # remove generated files
+make demo        # build + run end-to-end demo
+```
 
-This is a greenfield project defined by `Project_OmniNode-PRD.md`. No code has been written yet. The PRD is the single source of truth for the architectural vision.
+All 14 packages have tests. Run with:
+```bash
+go test ./... -count=1 -timeout 120s
+```
 
-## Development Commands
+## Demo
 
-*To be populated as the project evolves.* Potential toolchain candidates:
-- Go build (SAL, Routing Fabric)
-- Python (SLM harness, Knowledge Base pipelines)
-- OPA/rego policy validation
-- eBPF (libbpf, bpf2go) for kernel-level modules
-- Raft consensus library integration
+```bash
+make demo
+```
+
+Starts QM + 2 harnesses + workload server, submits two workloads, and verifies:
+- `runtime=go-grpc` → node-a (go-grpc-optimized pool)
+- `runtime=postgres type=database` → node-b (database-optimized pool)
+
+## Key Design Decisions
+
+1. **Custom light protocol over BGP** — CVRP uses simple gRPC bidirectional streams with capability announcements, not full BGP. Keeps the routing fabric small (~500 loc).
+2. **Label-based matching over embeddings** — KB queries use exact label matching, not vector embeddings. Simpler and deterministic; embeddings can be added later.
+3. **YAML runbooks over a DSL** — Tuning configs are YAML with sysctl/cgroup/ebpf fields. Readable, versionable, human-editable via GitOps.
+4. **Atomic rollback** — sysctl snapshots + cgroup state + cleanup hooks. Applied in reverse order on failure.
+5. **OPA as a library, not a sidecar** — The rego engine is embedded via `github.com/open-policy-agent/opa/rego`. No sidecar needed.
+6. **Fail-closed by default** — If OPA is unavailable, all mutations are denied. If KB query fails, optimization is skipped.
+
+## Not Yet Implemented
+
+- Hierarchical multi-QM topology with Raft consensus (Module 4 from PRD)
+- Live GitOps pipeline (webhook → re-embed → distribute)
+- Real SLM/LLM agent for novel code generation
+- Environment profiles (Dev/Staging/Production)
+- True OCI image pulling (uses stub rootfs)
+- Dashboard/UI
