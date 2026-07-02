@@ -32,11 +32,8 @@ echo "          OmniNode — End-to-End Demo"
 echo "═══════════════════════════════════════════════════════════"
 echo ""
 
-# Step 1: Build everything
-echo "▸ Building binaries..."
-cd "$DEMO_DIR/.."
-make bin 2>&1 | sed 's/^/  /'
-echo "  ✓ build complete"
+# Binaries should be pre-built via `make all` or `make bin`.
+echo "▸ Using pre-built binaries from $BIN_DIR"
 echo ""
 
 # Step 2: Start demo workload (gRPC health server)

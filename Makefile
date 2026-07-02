@@ -12,7 +12,14 @@ GOFLAGS ?=
 export PATH := $(HOME)/.local/bin:$(PATH)
 
 # Build as user, run as root (for sysctl/runc/cgroup access).
-sudo-demo: all
+# Run `make all` first to build binaries — this target skips the build step.
+sudo-demo:
+	@for bin in bin/node-harness bin/rack-qm bin/omnictl; do \
+		if [ ! -f "$$bin" ]; then \
+			echo "Missing $$bin — run 'make all' first"; \
+			exit 1; \
+		fi; \
+	done
 	sudo bash demo/run-demo.sh
 
 PROTO_DIR := proto
