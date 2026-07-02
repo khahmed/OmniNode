@@ -8,6 +8,9 @@ PROTOC_GEN_GO_GRPC ?= protoc-gen-go-grpc
 CLANG ?= clang
 GOFLAGS ?=
 
+# Ensure protoc and Go tooling are in PATH (also works under sudo).
+export PATH := $(HOME)/.local/bin:$(PATH)
+
 # Build as user, run as root (for sysctl/runc/cgroup access).
 sudo-demo: all
 	sudo bash demo/run-demo.sh
