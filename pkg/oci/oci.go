@@ -30,7 +30,7 @@ type RunState struct {
 	Bundle string
 }
 
-const runcRoot = "/run/omninode/runc"
+const runcRoot = "/tmp/omninode/runc"
 
 // runcNotFoundError is returned when the runc binary cannot be found.
 var errRuncNotFound = fmt.Errorf("runc not found in PATH")

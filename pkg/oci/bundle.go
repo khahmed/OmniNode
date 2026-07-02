@@ -149,7 +149,7 @@ func generateSpec(rootFS string, cfg BundleConfig) specs.Spec {
 			GIDMappings:     gidMappings,
 			MaskedPaths:     []string{"/proc/kcore", "/proc/latency_stats", "/proc/timer_list", "/proc/timer_stats", "/proc/sched_debug", "/sys/firmware"},
 			ReadonlyPaths:   []string{"/proc/asound", "/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"},
-			CgroupsPath:     filepath.Join("/omninode", filepath.Base(rootFS)),
+			CgroupsPath:     "",
 		},
 	}
 }
