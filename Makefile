@@ -7,8 +7,6 @@ PROTOC_GEN_GO ?= protoc-gen-go
 PROTOC_GEN_GO_GRPC ?= protoc-gen-go-grpc
 CLANG ?= clang
 GOFLAGS ?=
-	@echo "  Running demo..."
-	@cd demo && bash run-demo.sh
 
 # Build as user, run as root (for sysctl/runc/cgroup access).
 sudo-demo: all
@@ -26,7 +24,6 @@ BINS := $(CMDS:cmd/%=$(BIN_DIR)/%)
 
 .PHONY: all proto ebpf bin test vet clean demo-bootstrap
 
-all: proto vet test bin
 
 # --- Protocol Buffers ---
 
