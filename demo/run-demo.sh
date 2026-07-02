@@ -37,6 +37,8 @@ echo "▸ Using pre-built binaries from $BIN_DIR"
 echo ""
 
 # Step 2: Start demo workload (gRPC health server)
+lsof -ti :50051 2>/dev/null | xargs -r kill 2>/dev/null || true
+sleep 0.5
 echo "▸ Starting demo workload (gRPC health server on :50051)..."
 "$BIN_DIR/demo-workload" > "$WORKLOAD_LOG" 2>&1 &
 WORKLOAD_PID=$!
