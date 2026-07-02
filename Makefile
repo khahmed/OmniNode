@@ -14,7 +14,7 @@ export PATH := $(HOME)/.local/bin:$(PATH)
 # Build as user, run as root (for sysctl/runc/cgroup access).
 # Run `make all` first to build binaries — this target skips the build step.
 sudo-demo:
-	@for bin in bin/node-harness bin/rack-qm bin/omnictl; do \
+	@for bin in bin/node-harness bin/rack-qm bin/omnictl bin/demo-workload; do \
 		if [ ! -f "$$bin" ]; then \
 			echo "Missing $$bin — run 'make all' first"; \
 			exit 1; \
@@ -67,7 +67,11 @@ $(BIN_DIR)/%: proto
 	@mkdir -p $(BIN_DIR)
 	$(GO) build $(GOFLAGS) -o $@ ./cmd/$*
 
-bin: $(BINS)
+bin: $(BINS) $(BIN_DIR)/demo-workload
+
+$(BIN_DIR)/demo-workload: proto
+	@mkdir -p $(BIN_DIR)
+	$(GO) build $(GOFLAGS) -o $@ ./demo/workload/
 
 # --- Testing ---
 

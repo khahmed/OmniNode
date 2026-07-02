@@ -38,7 +38,7 @@ echo ""
 
 # Step 2: Start demo workload (gRPC health server)
 echo "▸ Starting demo workload (gRPC health server on :50051)..."
-go run ./demo/workload/ > "$WORKLOAD_LOG" 2>&1 &
+"$BIN_DIR/demo-workload" > "$WORKLOAD_LOG" 2>&1 &
 WORKLOAD_PID=$!
 sleep 1
 echo "  ✓ workload running (pid $WORKLOAD_PID)"
