@@ -12,6 +12,7 @@ type PoolConfig struct {
 	Sysctl []SysctlParam      `yaml:"sysctl"`
 	CGroup CGroupConfig       `yaml:"cgroup"`
 	EBPF   string             `yaml:"ebpf_program"` // path to compiled .o file, optional
+	Images []string           `yaml:"images"`       // OCI image references to pre-pull during warm pool init
 }
 
 // SysctlParam is a single sysctl key-value pair.

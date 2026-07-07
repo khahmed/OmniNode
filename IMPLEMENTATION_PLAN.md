@@ -776,6 +776,108 @@ This writes to a `compromised_runbooks` table in sqlite. On subsequent `Query()`
 
 ---
 
+## Phase G: Real OCI Image Support
+
+**Goal:** Replace the stub rootfs in `pkg/oci/` with real OCI image pulling from registries using `go-containerregistry`. No daemon dependencies (no Docker, no containerd).
+
+**Design decisions (see `.issues/400-oci-image-pulling.md` for full rationale):**
+- **Library:** `github.com/google/go-containerregistry` — pure Go, no daemon, production-proven (ko, crane)
+- **Cache:** OCI Layout at `/var/omninode/images/` — content-addressable, dedup by digest
+- **Puller interface:** `Pull()` returns an `ImageInfo` struct consumed by `CreateBundle()` — clean seam between pulling and spec generation
+- **Extraction:** Per-layer tar extraction with manual whiteout handling (`.wh.` + `.wh..wh..opq`) — avoids known bugs in `mutate.Extract`
+- **Config propagation:** Image entrypoint, CMD, env, workdir, and user propagate from image config into OCI spec
+- **Privilege:** Per-workload `UserNamespace bool` flag — eBPF/host-level workloads skip user NS; general workloads keep defense-in-depth
+- **Auth:** `authn.DefaultKeychain` (reads Docker config.json + cloud IAM helpers)
+- **Pre-pull:** Warm-pool init pre-populates image cache from pool-specific image references
+- **GC:** Manual cleanup initially; LRU eviction infrastructure deferred
+
+### G.1: ImageInfo type and enhanced Pull (`pkg/oci/`)
+
+```go
+// ImageInfo carries metadata extracted from an OCI image's config.
+type ImageInfo struct {
+    RootFS      string   // path to extracted root filesystem
+    Entrypoint  []string // resolved entrypoint (Entrypoint + Cmd)
+    Env         []string // environment variables from image config
+    WorkingDir  string   // working directory from image config
+    User        string   // user/group from image config
+    Digest      string   // content hash of the image manifest
+}
+
+// Pull downloads an image reference, extracts layers to dest,
+// and returns ImageInfo with metadata from the image config.
+// Uses OCI Layout cache under cacheDir for content-addressable storage.
+func Pull(ctx context.Context, imageRef string, dest string, cacheDir string) (*ImageInfo, error)
+
+// PullCached pulls from the OCI Layout cache if present, otherwise
+// from the registry and then caches it.
+func PullCached(ctx context.Context, imageRef string, dest string, cacheDir string) (*ImageInfo, error)
+```
+
+### G.2: Enhanced CreateBundle with ImageInfo
+
+```go
+// Updated signature — takes ImageInfo instead of bare rootFS path.
+func CreateBundle(imgInfo *ImageInfo, cfg BundleConfig) (*Bundle, error)
+```
+
+- Reads `ImageInfo.Entrypoint` → `spec.Process.Args`
+- Reads `ImageInfo.Env` → `spec.Process.Env` (merged with harness defaults)
+- Reads `ImageInfo.WorkingDir` → `spec.Process.Cwd`
+- Reads `ImageInfo.User` → `spec.Process.User`
+- Conditionally adds `User` namespace based on `cfg.UserNamespace`
+
+### G.3: Layer extraction (`pkg/oci/layer.go`)
+
+```go
+// extractLayer extracts a tar stream (from an OCI layer) into dest,
+// handling OCI whiteout files:
+//   - .wh.<name>  → delete file <name> before extracting
+//   - .wh..wh..opq → delete all children of parent directory before extracting
+func extractLayer(r io.Reader, dest string) error
+
+// ExtractImage flattens image layers in order into dest, handling whiteouts.
+func ExtractImage(img v1.Image, dest string) error
+```
+
+### G.4: Pre-pull in warm pool init (`cmd/node-harness/`)
+
+Add an `images` field to `PoolConfig` in the harness config:
+
+```yaml
+pool_configs:
+  go-grpc-optimized:
+    images:
+      - "ghcr.io/myorg/go-grpc-echo:latest"
+    sysctl:
+      - key: net.core.somaxconn
+        value: "8192"
+```
+
+During warm-pool initialization, the harness pre-pulls these images into the OCI Layout cache. This satisfies the PRD's "instant handshake" requirement — workloads start without any image pull delay.
+
+### G.5: Deliverables
+
+| Artifact | Description |
+|---|---|
+| `pkg/oci/image.go` | ImageInfo type, Pull, PullCached |
+| `pkg/oci/layer.go` | Per-layer extraction with whiteout handling |
+| `pkg/oci/bundle.go` | Updated to accept ImageInfo, conditional User namespace |
+| `pkg/oci/oci.go` | BundleConfig gains UserNamespace field |
+| `cmd/node-harness/config.go` | PoolConfig gains `Images []string` for pre-pull |
+| `cmd/node-harness/main.go` | Pre-pull images during warm-pool init |
+| `pkg/oci/oci_test.go` | Updated tests for ImageInfo, layer extraction, real-pull integration |
+| `go.mod` | New dependency: `github.com/google/go-containerregistry` |
+
+**Test strategy for Phase G:**
+- Unit test `extractLayer` with synthetic tars containing whiteout files (both `.wh.` and `.wh..wh..opq`)
+- Unit test `CreateBundle` with `ImageInfo` — verify entrypoint, env, cwd, user propagate into config.json
+- Unit test `CreateBundle` with `UserNamespace: false` — verify no User namespace or UID/GID mappings
+- Integration test: `go-containerregistry` provides `random.Image` for testing pull logic without a real registry. Use `tarball.Image` for testing layer extraction with known fixtures.
+- E2E test: Pull a small real image (e.g., `busybox:latest`), verify rootfs is a usable filesystem with `/bin/sh`.
+
+---
+
 ## Implementation Order Summary
 
 | Phase | Est. Files | Key Dependencies | Demo-able Midway? |
@@ -786,6 +888,7 @@ This writes to a `compromised_runbooks` table in sqlite. On subsequent `Query()`
 | **D** CLI | 8-10 | Phase C (needs QM) | Partial — `omnictl status` without QM |
 | **E** Integration | 8-12 | Phases B + C + D | **Full E2E demo** |
 | **F** Safety | 4-6 | Phase B | No — polish on existing |
+| **G** Real OCI Images | 8-12 | Phase B (extends `pkg/oci/`) | **Yes** — node can pull and run real images |
 
 **Mid-demo milestones:**
 - End of Phase B: `./bin/node-harness` optimizes a local container on a pre-configured node (single-node demo).

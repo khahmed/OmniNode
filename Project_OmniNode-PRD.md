@@ -58,6 +58,8 @@ The platform operates in two phases:
 
 *The agent does not run raw, arbitrary bash commands directly on the host system. The harness exposes a typed set of APIs (gRPC/Local Unix Sockets) that represent system primitives (Workload, Network, Storage).*
 
+The SAL includes a **self-contained OCI container runtime** that downloads, caches, and launches unmodified container images from any OCI-compatible registry. The runtime uses no external daemon — it pulls images via the `go-containerregistry` library, extracts layers with native whiteout resolution, and manages container lifecycle through direct `runc` invocations. This allows the node to run any standard OCI workload (Docker images, distroless containers, etc.) without requiring Docker or containerd to be installed on the host.
+
 ### ***Module 2: The Code Generation & Evolution Workspace***
 
 *A highly secure, isolated scratchpad directory where the agent generates, tests, and version-controls its own system management modules (written in Go or Python) into a local Git repository.*
@@ -102,6 +104,7 @@ This module dictates how the local agent control loop behaves based on the clust
 To eliminate the latency overhead of repeatedly rebuilding hardware configurations (e.g., re-allocating hugepages, re-compiling eBPF pipelines, re-mounting isolated storage volumes), the system maintains fluidly sized, pre-configured server pools.
 
 * **Predictive Grooming:** The local Rack Leader analyzes historical workload trends from the Knowledge Base and instructs idle nodes to pre-configure themselves into specific "workload personas" (e.g., maintaining 3 nodes tuned as "Go-Backend Optimized" and 5 nodes as "Distributed Database Optimized").  
+* **Image Pre-Pulling:** Each persona pre-populates its local OCI image cache with the container images commonly routed to that pool. When a matching workload arrives, execution begins with zero image-pull latency.  
 * **Instant Handshake:** When the Queue Manager routes a matching workload to the node, execution begins instantly with zero provisioning warm-up time.
 
 ## **3\. Functional Requirements**

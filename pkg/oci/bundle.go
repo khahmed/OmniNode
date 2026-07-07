@@ -4,49 +4,50 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
-// defaultNamespaces is the set of Linux namespaces every container gets.
-var defaultNamespaces = []specs.LinuxNamespace{
+// baseNamespaces is the set of Linux namespaces every container gets.
+var baseNamespaces = []specs.LinuxNamespace{
 	{Type: specs.PIDNamespace},
 	{Type: specs.NetworkNamespace},
 	{Type: specs.MountNamespace},
 	{Type: specs.UTSNamespace},
 	{Type: specs.IPCNamespace},
-	{Type: specs.UserNamespace}, // required for rootless runc
 }
 
 // CreateBundle generates an OCI bundle directory with config.json
 // and sets up the rootfs for the given image.
-func CreateBundle(rootFS string, cfg BundleConfig) (*Bundle, error) {
-	if rootFS == "" {
-		return nil, fmt.Errorf("rootFS must not be empty")
+func CreateBundle(imgInfo *ImageInfo, cfg BundleConfig) (*Bundle, error) {
+	if imgInfo == nil {
+		return nil, fmt.Errorf("imgInfo must not be nil")
+	}
+	if imgInfo.RootFS == "" {
+		return nil, fmt.Errorf("imgInfo.RootFS must not be empty")
 	}
 
 	// Verify the rootfs directory exists.
-	rootFI, err := os.Stat(rootFS)
+	rootFI, err := os.Stat(imgInfo.RootFS)
 	if err != nil {
-		return nil, fmt.Errorf("rootfs %s: %w", rootFS, err)
+		return nil, fmt.Errorf("rootfs %s: %w", imgInfo.RootFS, err)
 	}
 	if !rootFI.IsDir() {
-		return nil, fmt.Errorf("rootfs %s is not a directory", rootFS)
+		return nil, fmt.Errorf("rootfs %s is not a directory", imgInfo.RootFS)
 	}
 
-	spec := generateSpec(rootFS, cfg)
+	spec := generateSpec(imgInfo, cfg)
 
 	bundle := &Bundle{
-		RootFS: rootFS,
+		RootFS: imgInfo.RootFS,
 		Config: spec,
 	}
 
 	// Write config.json into rootFS parent directory (the bundle dir).
-	// Bundle directory is the parent of rootfs.
-	bundleDir := filepath.Dir(rootFS)
+	bundleDir := filepath.Dir(imgInfo.RootFS)
 	configPath := filepath.Join(bundleDir, "config.json")
 
 	if err := writeConfig(configPath, spec); err != nil {
@@ -56,17 +57,16 @@ func CreateBundle(rootFS string, cfg BundleConfig) (*Bundle, error) {
 	return bundle, nil
 }
 
-// generateSpec builds the OCI spec from bundle config.
-func generateSpec(rootFS string, cfg BundleConfig) specs.Spec {
+// generateSpec builds the OCI spec from image info and bundle config.
+func generateSpec(imgInfo *ImageInfo, cfg BundleConfig) specs.Spec {
 	root := specs.Root{
-		Path: rootFS,
+		Path:     imgInfo.RootFS,
 		Readonly: false,
 	}
 
 	// CPU quota: CPUMillicores / 1000 cores -> quota * period (100000 us)
 	var cpuQuota *int64
 	if cfg.CPUMillicores > 0 {
-		// Use a 100ms (100000 us) period; quota = (millicores * period) / 1000
 		period := int64(100000)
 		quota := (cfg.CPUMillicores * period) / 1000
 		cpuQuota = &quota
@@ -87,6 +87,27 @@ func generateSpec(rootFS string, cfg BundleConfig) specs.Spec {
 		},
 	}
 
+	// --- Process ---
+
+	// Args: from image entrypoint + cmd, fallback to /bin/sh.
+	args := imgInfo.Entrypoint
+	if len(args) == 0 {
+		args = []string{"/bin/sh"}
+	}
+
+	// Env: image defaults, overlay harness defaults.
+	env := mergeEnv(imgInfo.Env)
+	env = append(env, "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+
+	// Working directory from image config, default to "/".
+	cwd := imgInfo.WorkingDir
+	if cwd == "" {
+		cwd = "/"
+	}
+
+	// User from image config.
+	procUser := parseUser(imgInfo.User)
+
 	capabilities := &specs.LinuxCapabilities{
 		Bounding:    []string{"CAP_NET_RAW", "CAP_NET_BIND_SERVICE", "CAP_SYS_ADMIN", "CAP_SYS_PTRACE", "CAP_DAC_OVERRIDE"},
 		Effective:   []string{"CAP_NET_RAW", "CAP_NET_BIND_SERVICE", "CAP_SYS_ADMIN", "CAP_SYS_PTRACE"},
@@ -102,18 +123,22 @@ func generateSpec(rootFS string, cfg BundleConfig) specs.Spec {
 		capabilities.Inheritable = append(capabilities.Inheritable, "CAP_BPF", "CAP_NET_ADMIN")
 	}
 
-	// Rootless UID/GID mapping: map the current user to root inside the container.
+	// --- Namespaces ---
+
+	namespaces := make([]specs.LinuxNamespace, len(baseNamespaces))
+	copy(namespaces, baseNamespaces)
+
 	var uidMappings, gidMappings []specs.LinuxIDMapping
-	if current, err := user.Current(); err == nil {
-		if uid, err := strconv.Atoi(current.Uid); err == nil {
-			uidMappings = []specs.LinuxIDMapping{
-				{ContainerID: 0, HostID: uint32(uid), Size: 1},
-			}
+
+	if cfg.UserNamespace {
+		namespaces = append(namespaces, specs.LinuxNamespace{Type: specs.UserNamespace})
+		// When running as root, map host root (0) to container root (0) inside
+		// the user namespace for defense-in-depth.
+		uidMappings = []specs.LinuxIDMapping{
+			{ContainerID: 0, HostID: 0, Size: 1},
 		}
-		if gid, err := strconv.Atoi(current.Gid); err == nil {
-			gidMappings = []specs.LinuxIDMapping{
-				{ContainerID: 0, HostID: uint32(gid), Size: 1},
-			}
+		gidMappings = []specs.LinuxIDMapping{
+			{ContainerID: 0, HostID: 0, Size: 1},
 		}
 	}
 
@@ -123,10 +148,10 @@ func generateSpec(rootFS string, cfg BundleConfig) specs.Spec {
 		Process: &specs.Process{
 			Terminal:     false,
 			ConsoleSize:  nil,
-			User:         specs.User{},
-			Args:         []string{"/bin/echo_server", "-bench"},
-			Env:          []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
-			Cwd:          "/",
+			User:         procUser,
+			Args:         args,
+			Env:          env,
+			Cwd:          cwd,
 			Capabilities: capabilities,
 			Rlimits: []specs.POSIXRlimit{
 				{Type: "RLIMIT_NOFILE", Hard: 1048576, Soft: 1048576},
@@ -143,15 +168,65 @@ func generateSpec(rootFS string, cfg BundleConfig) specs.Spec {
 			{Destination: "/sys/fs/cgroup", Type: "cgroup", Source: "cgroup", Options: []string{"nosuid", "noexec", "nodev", "relatime", "rw"}},
 		},
 		Linux: &specs.Linux{
-			Resources:       resources,
-			Namespaces:      defaultNamespaces,
-			UIDMappings:     uidMappings,
-			GIDMappings:     gidMappings,
-			MaskedPaths:     []string{"/proc/kcore", "/proc/latency_stats", "/proc/timer_list", "/proc/timer_stats", "/proc/sched_debug", "/sys/firmware"},
-			ReadonlyPaths:   []string{"/proc/asound", "/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"},
-			CgroupsPath:     "",
+			Resources:     resources,
+			Namespaces:    namespaces,
+			UIDMappings:   uidMappings,
+			GIDMappings:   gidMappings,
+			MaskedPaths:   []string{"/proc/kcore", "/proc/latency_stats", "/proc/timer_list", "/proc/timer_stats", "/proc/sched_debug", "/sys/firmware"},
+			ReadonlyPaths: []string{"/proc/asound", "/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"},
+			CgroupsPath:   "",
 		},
 	}
+}
+
+// mergeEnv merges image env vars, avoiding duplicates (first wins).
+func mergeEnv(imageEnv []string) []string {
+	seen := make(map[string]int) // key -> index in result
+	var result []string
+
+	for _, e := range imageEnv {
+		key, _, ok := strings.Cut(e, "=")
+		if !ok {
+			continue
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = len(result)
+		result = append(result, e)
+	}
+
+	return result
+}
+
+// parseUser parses an OCI image config user string and returns a specs.User.
+// Format: "uid", "uid:gid", "username", or "username:groupname".
+func parseUser(userStr string) specs.User {
+	if userStr == "" {
+		return specs.User{}
+	}
+
+	parts := strings.SplitN(userStr, ":", 2)
+	uid, err := strconv.Atoi(parts[0])
+	if err != nil {
+		// Username format, not numeric. runc handles username resolution.
+		u := specs.User{Username: parts[0]}
+		if len(parts) > 1 {
+			if g, err := strconv.Atoi(parts[1]); err == nil {
+				u.GID = uint32(g)
+			}
+		}
+		return u
+	}
+
+	u := specs.User{UID: uint32(uid)}
+	if len(parts) > 1 {
+		gid, err := strconv.Atoi(parts[1])
+		if err == nil {
+			u.GID = uint32(gid)
+		}
+	}
+	return u
 }
 
 // writeConfig writes the OCI spec as JSON to the given path.
@@ -167,4 +242,3 @@ func writeConfig(path string, spec specs.Spec) error {
 
 	return nil
 }
-

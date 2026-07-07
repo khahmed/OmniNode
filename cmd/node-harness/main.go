@@ -123,13 +123,18 @@ func main() {
 		}
 	}
 
-	// 5. Create remaining subsystems
+	// 5. Pre-pool images for the warm pool (non-blocking).
+	if len(poolCfg.Images) > 0 {
+		go oci.PrePullImages(context.Background(), oci.DefaultCacheDir, poolCfg.Images)
+	}
+
+	// 6. Create remaining subsystems
 	verifier := canary.New()
 	bmRunner := benchmark.New()
 	runt := oci.New()
 	rm := harness.NewRollbackManager()
 
-	// 6. Start gRPC server
+	// 7. Start gRPC server
 	lis, err := net.Listen("tcp", cfg.ListenAddress)
 	if err != nil {
 		log.Fatalf("listen %s: %v", cfg.ListenAddress, err)
@@ -157,7 +162,7 @@ func main() {
 		}
 	}()
 
-	// 7. Wait for shutdown signal
+	// 8. Wait for shutdown signal
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-sigCh
@@ -345,12 +350,14 @@ func (s *NodeHarnessServer) optimizeAndRun(ctx context.Context, wl *workload.Wor
 
 // runWorkload runs the workload container with the given runbook (or baseline if nil).
 func (s *NodeHarnessServer) runWorkload(ctx context.Context, wl *workload.Workload, runbook *knowledge.Runbook) {
-	log.Printf("[run] running workload %s", wl.Id)
+	log.Printf("[run] running workload %s — image=%s", wl.Id, wl.ImageRef)
 
-	// Pull (or create stub) root filesystem.
+	// Pull image with local OCI Layout cache.
 	rootFS := fmt.Sprintf("/tmp/omninode/rootfs/%s", wl.Id)
-	if err := oci.Pull(ctx, wl.ImageRef, rootFS); err != nil {
-		log.Printf("[run] pull warning: %v — using stub", err)
+	imgInfo, err := oci.PullCached(ctx, wl.ImageRef, rootFS, oci.DefaultCacheDir)
+	if err != nil {
+		log.Printf("[run] pull %s: %v", wl.ImageRef, err)
+		return
 	}
 
 	// Create OCI bundle with pool cgroup settings.
@@ -358,13 +365,14 @@ func (s *NodeHarnessServer) runWorkload(ctx context.Context, wl *workload.Worklo
 		CPUMillicores: s.poolConfig.CGroup.CPUMillicores,
 		MemoryBytes:   s.poolConfig.CGroup.MemoryBytes,
 		EnableBPF:     true,
+		UserNamespace: true, // enable defense-in-depth by default
 	}
 	if runbook != nil {
 		bundleCfg.CPUMillicores = runbook.CGroupPatch.CPUMillicores
 		bundleCfg.MemoryBytes = runbook.CGroupPatch.MemoryBytes
 	}
 
-	bundle, err := oci.CreateBundle(rootFS, bundleCfg)
+	bundle, err := oci.CreateBundle(imgInfo, bundleCfg)
 	if err != nil {
 		log.Printf("[run] bundle creation: %v", err)
 		return
@@ -379,7 +387,7 @@ func (s *NodeHarnessServer) runWorkload(ctx context.Context, wl *workload.Worklo
 		log.Printf("[run] runc start: %v", err)
 		return
 	}
-	log.Printf("[run] container %s running", wl.Id)
+	log.Printf("[run] container %s running (entrypoint=%v)", wl.Id, imgInfo.Entrypoint)
 }
 
 // Ensure typespb.BenchmarkResult is used.

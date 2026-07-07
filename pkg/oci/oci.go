@@ -14,6 +14,7 @@ type BundleConfig struct {
 	CPUMillicores int64
 	MemoryBytes   int64
 	EnableBPF     bool // adds CAP_BPF and CAP_NET_ADMIN
+	UserNamespace bool // enable User namespace for defense-in-depth isolation
 }
 
 // Bundle represents a prepared OCI bundle directory.
