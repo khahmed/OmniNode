@@ -37,21 +37,32 @@ type HarnessConfig struct {
 	KnowledgeDB    string                 `yaml:"knowledge_db"`
 	RunbooksDir    string                 `yaml:"runbooks_dir"`
 	PolicyDir      string                 `yaml:"policy_dir"`
+	ImageCacheDir  string                 `yaml:"image_cache_dir"` // OCI Layout cache, defaults to <workspace_root>/images
 	PoolConfigs    map[string]PoolConfig  `yaml:"pool_configs"`
 }
 
 // DefaultConfig returns a configuration with sensible defaults.
 func DefaultConfig() *HarnessConfig {
 	return &HarnessConfig{
-		NodeID:        "node-unknown",
-		ListenAddress: ":9000",
-		QMAddress:     "localhost:9000",
-		Pool:          "default",
-		WorkspaceRoot: "/var/omninode/workspace",
-		KnowledgeDB:   "/var/omninode/knowledge.db",
-		RunbooksDir:   "runbooks",
-		PolicyDir:     "runbooks/policy",
+		NodeID:         "node-unknown",
+		ListenAddress:  ":9000",
+		QMAddress:      "localhost:9000",
+		Pool:           "default",
+		WorkspaceRoot:  "/var/omninode/workspace",
+		KnowledgeDB:    "/var/omninode/knowledge.db",
+		RunbooksDir:    "runbooks",
+		PolicyDir:      "runbooks/policy",
+		ImageCacheDir:  "/var/omninode/images",
 	}
+}
+
+// imageCacheDir returns the effective image cache directory, falling back
+// to a workspace-relative path if not explicitly configured.
+func (c *HarnessConfig) imageCacheDir() string {
+	if c.ImageCacheDir != "" {
+		return c.ImageCacheDir
+	}
+	return c.WorkspaceRoot + "/images"
 }
 
 // LoadConfig reads and parses a YAML config file.

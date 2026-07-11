@@ -75,8 +75,9 @@ echo "════════════════════════�
     --label runtime=go-grpc \
     --qm-addr localhost:9000 \
     --cpu 1000 --memory 268435456 \
-    go-grpc-echo:latest || true
+    alpine:latest || true
 echo ""
+sleep 2
 
 # Step 6: Submit a database workload
 echo "═══════════════════════════════════════════════════════════"
@@ -87,8 +88,9 @@ echo "════════════════════════�
     --label type=database \
     --qm-addr localhost:9000 \
     --cpu 2000 --memory 536870912 \
-    pg-bench:latest || true
+    alpine:latest || true
 echo ""
+sleep 2
 
 # Step 7: Show node status
 echo "═══════════════════════════════════════════════════════════"

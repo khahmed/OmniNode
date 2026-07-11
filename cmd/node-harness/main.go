@@ -98,6 +98,7 @@ func main() {
 
 	// 4. Warm pool: apply sysctl + cgroup
 	poolCfg := cfg.PoolConfigs[cfg.Pool]
+	cacheDir := cfg.imageCacheDir()
 
 	if len(poolCfg.Sysctl) > 0 {
 		params := make([]sysctl.Param, len(poolCfg.Sysctl))
@@ -125,7 +126,7 @@ func main() {
 
 	// 5. Pre-pool images for the warm pool (non-blocking).
 	if len(poolCfg.Images) > 0 {
-		go oci.PrePullImages(context.Background(), oci.DefaultCacheDir, poolCfg.Images)
+		go oci.PrePullImages(context.Background(), cacheDir, poolCfg.Images)
 	}
 
 	// 6. Create remaining subsystems
@@ -354,7 +355,7 @@ func (s *NodeHarnessServer) runWorkload(ctx context.Context, wl *workload.Worklo
 
 	// Pull image with local OCI Layout cache.
 	rootFS := fmt.Sprintf("/tmp/omninode/rootfs/%s", wl.Id)
-	imgInfo, err := oci.PullCached(ctx, wl.ImageRef, rootFS, oci.DefaultCacheDir)
+	imgInfo, err := oci.PullCached(ctx, wl.ImageRef, rootFS, s.cfg.imageCacheDir())
 	if err != nil {
 		log.Printf("[run] pull %s: %v", wl.ImageRef, err)
 		return

@@ -6,9 +6,12 @@ workspace_root: "/tmp/omninode/workspace-a"
 knowledge_db: "/tmp/omninode/kb-a.db"
 runbooks_dir: "runbooks"
 policy_dir: "runbooks/policy"
+image_cache_dir: "/tmp/omninode/images-a"
 
 pool_configs:
   go-grpc-optimized:
+    images:
+      - "alpine:latest"
     sysctl:
       - key: "net.core.somaxconn"
         value: "8192"
